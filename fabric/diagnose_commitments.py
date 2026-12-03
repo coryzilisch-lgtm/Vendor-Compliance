@@ -42,8 +42,8 @@ if all(k in _g for k in ["get_token", "auth_headers", "company_id", "PROCORE_API
 else:
     print("Bootstrapping auth from Key Vault...\n")
     vault_url = "https://kv-dataplatform-bci.vault.azure.net/"
-    client_id     = notebookutils.credentials.getSecret(vault_url, "procore-client-id")
-    client_secret = notebookutils.credentials.getSecret(vault_url, "procore-client-secret")
+    client_id     = notebookutils.credentials.getSecret(vault_url, "procore-client-id-new")
+    client_secret = notebookutils.credentials.getSecret(vault_url, "procore-client-secret-new")
     company_id    = notebookutils.credentials.getSecret(vault_url, "procore-company-id")
     PROCORE_API_BASE_URL   = "https://api.procore.com"
     PROCORE_LOGIN_BASE_URL = "https://login.procore.com"
