@@ -165,7 +165,7 @@ export function meta(
   return {
     headers:
       ttlSec > 0
-        ? { 'Cache-Control': `public, max-age=${ttlSec}, stale-while-revalidate=3600` }
+        ? { 'Cache-Control': `private, max-age=${ttlSec}, stale-while-revalidate=3600` }
         : { 'Cache-Control': 'no-store' },
     jsonBody: { data, meta: { count: arr.length, ...extra } },
   };
@@ -176,17 +176,23 @@ export function isFresh(request: HttpRequest): boolean {
   return request.query.get('fresh') === '1';
 }
 
-/** Map errors to a useful response, with hints for the common mirror/config issues. */
+/**
+ * Map errors to a useful response, with hints for the common mirror/config issues.
+ * The raw error text (SQL messages, object names, driver detail) goes to the Function log
+ * only. Until Dec 2026 it was also sent to the browser, to every signed-in reader.
+ */
 export function errorResponse(err: unknown): HttpResponseInit {
   const message = (err as Error)?.message ?? String(err);
   console.error('[api] Error:', message);
+  const noStore = { 'Cache-Control': 'no-store' };
 
   if (/Invalid object name/i.test(message)) {
     return {
       status: 503,
+      headers: noStore,
       jsonBody: {
         error:
-          `${message} — the vendor tables aren't in the Safety-Dash SQL DB yet. ` +
+          `The vendor tables aren't in the Safety-Dash SQL DB yet. ` +
           `Run fabric/ingest_vendor_compliance.py, then fabric/build_vendor_gold.py, ` +
           `then the mirror-vendor-to-sql pipeline. See docs/setup.md.`,
       },
@@ -195,13 +201,18 @@ export function errorResponse(err: unknown): HttpResponseInit {
   if (/Login failed|AZURE_CLIENT|FABRIC_SQL|token/i.test(message)) {
     return {
       status: 500,
+      headers: noStore,
       jsonBody: {
         error:
-          `${message} — check the SWA app settings (AZURE_CLIENT_ID / AZURE_CLIENT_SECRET / ` +
+          `The API could not sign in to the database. Check the SWA app settings (AZURE_CLIENT_ID / AZURE_CLIENT_SECRET / ` +
           `AZURE_TENANT_ID, FABRIC_SQL_SERVER / FABRIC_SQL_DATABASE) and that the service ` +
           `principal still has Contributor on the workspace AND Read/Write all data on the SQL DB item.`,
       },
     };
   }
-  return { status: 500, jsonBody: { error: message } };
+  return {
+    status: 500,
+    headers: noStore,
+    jsonBody: { error: 'Something went wrong reading the data. Try again in a minute; the detail is in the Function log.' },
+  };
 }
