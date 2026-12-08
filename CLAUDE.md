@@ -17,7 +17,7 @@ Those two facts — the title and the attendee list — are the two signals the 
 ## Azure Application Gateway WAF (Oct 2026)
 
 IT fronts this app with an Application Gateway WAF (OWASP DRS 2.1), tuned from an inventory
-of what the app sends: `docs/waf-exclusions.md`. **A change to a route, method, query parameter,
+of what the app sends: `docs/Vendor-Compliance-waf-exclusions.md`. **A change to a route, method, query parameter,
 custom header, cookie, content type, upload, request body shape or a non-browser caller is a WAF
 change.** Read `.claude/skills/waf-compatibility/SKILL.md` before making one, update the
 inventory in the same PR, and put a `WAF impact:` line in the PR description. A request the WAF
