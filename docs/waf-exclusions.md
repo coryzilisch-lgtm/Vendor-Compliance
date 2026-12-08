@@ -22,20 +22,23 @@
 | Setting | Value | Why |
 | --- | --- | --- |
 | Host header to backend | the custom domain, never rewritten to `*.azurestaticapps.net` | SWA picks the site and builds the Entra redirect from it |
-| Health probe | `/`, accept 200-399 | `/` answers 302 to sign-in when there is no cookie |
+| Health probe | `/`, accept 200-399 | `/` answers 302 to sign-in when there is no cookie. `/api/health` is not a usable probe either: without a cookie it answers 302 or 401, never 200 |
 | Backend request timeout | 120 s (default 20 s) | long requests; SWA itself kills a Function at 45 s |
 | Rule set | Microsoft Default Rule Set 2.2 (this file was first written against DRS 2.1), anomaly threshold 5, per-rule exclusions | |
 | Request body inspection | on, first 128 KB | |
 | Max request body size enforcement | **off** | raw-body uploads up to 30 MB across the apps; a raw body is not a "file upload" to the WAF |
 | `RequestCookieNames` StartsWith `StaticWebAppsAuth` | global | SWA session cookies are opaque base64 |
-| `RequestArgNames` Equals (one entry per name) `id_token, code, state, session_state, post_login_redirect_uri` | global | the `/.auth/login/aad/callback` form post and sign-in redirect |
+| `RequestArgNames` Equals (one entry per name) `id_token, code, state, session_state, post_login_redirect_uri, post_logout_redirect_uri` | global | the `/.auth/login/aad/callback` form post, the sign-in redirect, and the Sign out link (`/.auth/logout?post_logout_redirect_uri=/`, in the dashboard since 2026-11-02) |
 
 ## This app
 
-No custom domain is registered in the repo (resource `blue-hill-02eed4f0f`). Two deploy
-workflows exist with different tokens (`azure-static-web-apps-blue-hill-02eed4f0f.yml` and
-`azure-static-web-apps.yml`, both on push to `main`); confirm in the portal that there is one live
-hostname, and point the gateway at that one.
+No custom domain is registered in the repo. The name `blue-hill-02eed4f0f` appears only in a
+workflow file name and its deploy-token secret name; the actual hostname is not written anywhere
+in the repo. Two deploy workflows exist with different tokens
+(`azure-static-web-apps-blue-hill-02eed4f0f.yml` and `azure-static-web-apps.yml`, both on push to
+`main`), and the second token could point at a different resource. Confirm in the portal that
+there is one live hostname, read it from the Static Web App's Overview page, and point the gateway
+at that one.
 
 ### Sign-in requirement and headers now apply (Dec 2026)
 
@@ -67,9 +70,11 @@ not an admin), and a guest principal is refused with 403 `{error:'guest'}` on ev
 | Custom request headers | none sent by the dashboard. The API reads only `x-ms-client-principal`, which SWA injects after sign-in |
 | Cookies | SWA auth cookie only; the app sets none |
 | Query parameters | `scope`, `fresh`, `months`, `q` (typed person name, 2+ chars) |
-| Path parameters | `{id}` numeric; `{email}` percent-encoded; `{vendor}` a normalised vendor name on two DELETE routes the dashboard does not call |
+| Path parameters | `{id}` numeric; `{email}` percent-encoded; `{vendor}` a normalised vendor name on two DELETE routes the dashboard does not call. All three DELETE handlers run `decodeURIComponent` on the route parameter, so a value that still holds a literal `%` after the platform's own decoding answers 500 |
 | Largest body | under 2 KB (no cap in code; see Gateway settings) |
 | Machine callers | none |
+| Response caching | API reads answer `Cache-Control: private, max-age=..., stale-while-revalidate=3600` (was `public` until 2026-12-08), so only the person's own browser may keep them. `fresh=1` reads and all error responses answer `no-store`. Do not turn on response caching for `/api/*` at the gateway |
+| Error bodies | a short fixed sentence (500 or 503). Raw SQL and driver text goes to the Function log only since 2026-12-08 |
 
 ### Routes
 
@@ -85,7 +90,7 @@ signed-in session at the SWA layer. Caller is the dashboard in the browser unles
 | `/api/projects/{id}` | GET | `{id}` must be numeric | browser |
 | `/api/unmatched-meetings` | GET | none | browser |
 | `/api/metrics` | GET | none | browser |
-| `/api/settings` | GET, POST | POST: `requireAdmin` | browser |
+| `/api/settings` | GET, POST | POST: `requireAdmin`. Six body keys, all enums: `vendorSource` (`either`, `directory`, `commitment`), `requireVendorPresent`, `allowTitleMatch`, `allowNameVariantMatch`, `requireMeetingHeld` (each `0` or `1`), `adminMode` (`open`, `allowlist`). Any other key or value is ignored | browser |
 | `/api/overrides` | GET, POST | POST: `requireAdmin` | POST from the browser; GET not called by the dashboard |
 | `/api/overrides/{projectId}/{vendor}` | DELETE | `requireAdmin` | not called by the dashboard (it clears with POST `status: 'clear'`) |
 | `/api/manual-vendors` | POST | `requireAdmin` | browser |
@@ -104,6 +109,7 @@ Nothing beyond the common settings.
 | --- | --- | --- | --- |
 | `note` | `POST /api/overrides` | a typed note, and an app-built sentence with parentheses, e.g. `Confirmed from the Review Queue: ... under a shorter name (2026-10-01).` | 942xxx |
 | `vendor_normalized`, `vendor_name` | `POST /api/overrides` | a company name (the dashboard sends the normalised form; `vendor_name` is for scripts) | 942xxx |
+| `meeting_date` | `POST /api/overrides` | a date string the handler reads but the dashboard does not send; not format-checked in the handler | none expected |
 | `vendor_name`, `trade`, `note` | `POST /api/manual-vendors` | company names with `&`, commas, periods, apostrophes (`trade` and `note` are not sent by the dashboard) | 942xxx |
 | `email` | `POST /api/admin-users` | an email address or UPN | none expected |
 | `q` query | `GET /api/people` | a typed name fragment | 942xxx on apostrophes |
@@ -118,7 +124,7 @@ as bound parameters.
 | Setting | What the code does | Recommendation |
 | --- | --- | --- |
 | Backend request timeout | The longest routes are the SQL reads: `/api/tracker`, `/api/projects/{id}`, `/api/metrics`, `/api/unmatched-meetings`, `/api/sync-status`. The mssql client allows 60 s per query (`requestTimeout: 60_000`, `connectionTimeout: 30_000` in `api/src/db/client.ts`) and retries once on a dropped connection; on a cold instance the guest gate can add up to 10 s (Entra token and Graph, 5 s each). Under Fabric throttling a read can run past 30 s. SWA ends a managed Function response at about 45 s, so 45 s is the real ceiling. | At least 60 s; the common 120 s is fine. All five routes above need it. |
-| Request body size | Largest body is a POST to `/api/overrides` or `/api/manual-vendors`, a few hundred bytes. No cap in code; the SQL columns cap the stored values (`note` `NVARCHAR(1000)`, `vendor_name` and `trade` `NVARCHAR(256)`, `email` `NVARCHAR(256)`), so a longer value fails the write. | Nothing near the 2 MB inspection limit. No per-URI policy needed. No file uploads. |
+| Request body size | Largest body is a POST to `/api/overrides` or `/api/manual-vendors`, a few hundred bytes. No cap in code; the SQL columns cap the stored values (`note` `NVARCHAR(1000)`, `vendor_normalized`, `vendor_name` and `trade` `NVARCHAR(256)`, `email` `NVARCHAR(256)`), so a longer value fails the write. | Nothing near the 2 MB inspection limit. No per-URI policy needed. No file uploads. |
 | Methods and content types | GET, POST, DELETE. `application/json` on POST, no body on GET and DELETE. | DELETE on `/api/admin-users/{email}`: watch 911100. |
 | Non-browser callers | None. Both workflows only build and deploy. | |
 | Host and Origin | The code reads none of `Host`, `X-Forwarded-Host`, `Origin` or `Sec-Fetch-Site`, and has no allowed-origins setting. All browser URLs are relative. SWA builds the Entra redirect from the host the request arrived on. | Pass `Host` through unchanged (the custom domain, or the one live `azurestaticapps.net` host if there is no custom domain). That host must be a redirect URI on the Entra app registration behind `AAD_CLIENT_ID`. |
