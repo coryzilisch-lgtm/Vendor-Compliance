@@ -42,6 +42,14 @@ same bug until Sept 2026. Moved Dec 8 2026. Two consequences:
 Check after the deploy: a signed-out `curl -i https://<host>/api/tracker` must answer 302 (to
 `/.auth/login/aad`) or 401, never 200.
 
+## Second pass of the WAF review (Dec 8 2026)
+
+- **API responses are `Cache-Control: private`** (`meta()` in `_shared.ts`; they were `public`). The data is
+  behind sign-in, and a shared cache such as the Application Gateway must not keep one person's answer for
+  the next. Browser caching is unchanged.
+- **Error bodies no longer carry raw SQL text** (`errorResponse`). The setup hint stays, the detail goes to
+  the Function log, so read the log when debugging.
+
 ---
 
 ## ⚡ Resume Here — Current State (2026-08-12)
