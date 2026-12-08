@@ -25,6 +25,23 @@ rejects is a 403 from the gateway with no Function log: the app never sees it. T
 covering all five apps is https://claude.ai/artifact/Q6EaFGC4UZ5CtvxjKJdzMA.
 
 
+## 🛑 `staticwebapp.config.json` lives in `dashboard/` (Dec 2026)
+
+It sat at the repo root while the workflow deploys `app_location: "dashboard"`, and SWA only reads the
+config from the deployed folder. So the Entra sign-in requirement on `/*` and `/api/*`, the 401 redirect
+to `/.auth/login/aad`, the CSP and the security headers were very likely never applied: the dashboard and
+every read endpoint answered without sign-in (writes still needed a signed-in admin in code). Punch List had the
+same bug until Sept 2026. Moved Dec 8 2026. Two consequences:
+
+- **The CSP is enforced for the first time.** It allows only `'self'` scripts plus inline (the page loads nothing external
+  but Google Fonts, which the CSP allows). A new external script, font or image host needs a CSP
+  entry or it is blocked.
+- **Sign-in needs `AAD_CLIENT_ID` + `AAD_CLIENT_SECRET`** in the SWA's Production environment variables.
+  Without them the gate is a locked door, not an open one.
+
+Check after the deploy: a signed-out `curl -i https://<host>/api/tracker` must answer 302 (to
+`/.auth/login/aad`) or 401, never 200.
+
 ---
 
 ## ⚡ Resume Here — Current State (2026-08-12)
@@ -606,6 +623,7 @@ api/                              SWA managed Azure Functions (v4 node, TypeScri
   src/functions/misc.ts           /api/health, /api/me, /api/sync-status, /api/unmatched-meetings
 
 dashboard/index.html              single file — Projects / Review Queue / Settings + drilldown modal
+dashboard/staticwebapp.config.json  MUST be here (app_location): auth, routes, CSP
 fabric/ingest_vendor_compliance.py   bronze + silver; prints the four diagnostics
 fabric/build_vendor_gold.py          the four gold tables + the matching engine
 docs/setup.md                        the deploy runbook — start here for anything operational
